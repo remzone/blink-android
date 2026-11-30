@@ -142,7 +142,9 @@ public final class TunnelService extends VpnService {
                 lastNative=state;StateStore.set(TunnelService.this,"ready".equals(state)?"ready":"connecting","ready".equals(state)?("profile".equals(StateStore.mode)?"Настройки VPN применены. Проверьте интернет; это не подтверждение удалённого соединения.":"vk".equals(StateStore.mode)?"TURN ("+StateStore.turnTransport.toUpperCase(java.util.Locale.ROOT)+") готов. Проверьте доступ в интернет.":"Прямой DTLS-туннель готов. Это не проверка инфраструктуры TURN."):"Восстановление соединения…");
                 getSystemService(NotificationManager.class).notify(17,notification(StateStore.label()));
             }else StateStore.notifyChanged(TunnelService.this);
-            if(!"ready".equals(state)&&unreadySince>0&&android.os.SystemClock.elapsedRealtime()-unreadySince>45000){control.execute(()->finishTunnel("error","Сервер не ответил за 45 секунд. Обычная сеть восстановлена."));return;}
+            boolean cascade=importedProfile!=null&&"cascade".equals(importedProfile.optString("kind"));
+            long timeout=cascade?140000:45000;
+            if(!"ready".equals(state)&&unreadySince>0&&android.os.SystemClock.elapsedRealtime()-unreadySince>timeout){control.execute(()->finishTunnel("error",cascade?"Каналы каскада не ответили.":"Сервер не ответил за 45 секунд. Обычная сеть восстановлена."));return;}
             control.execute(()->{if(running)DiagnosticJournal.heartbeat();});
             main.postDelayed(this,1000);
         }catch(Exception ex){control.execute(()->finishTunnel("error","Не удалось получить состояние VPN-ядра"));}

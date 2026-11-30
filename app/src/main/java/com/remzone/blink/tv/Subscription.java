@@ -10,6 +10,7 @@ import java.util.Set;
 
 final class Subscription {
     JSONObject routing,metadata; JSONArray vpnProfiles;String botURL="";
+    final List<String> telegramProxies = new ArrayList<>();
     final long revision,issuedAt,expiresAt; final List<Profile> profiles;
     Subscription(long r,long i,long e,List<Profile> p){revision=r;issuedAt=i;expiresAt=e;profiles=p;}
     static final class Profile {
@@ -55,6 +56,17 @@ final class Subscription {
         }
         Subscription result=new Subscription(r,i,e,profiles);result.routing=o.optJSONObject("routing");result.metadata=o.optJSONObject("metadata");result.botURL=ManagedSubscription.botURL(o.optString("bot_url"));
         if(o.has("vpn_profiles")&&!o.isNull("vpn_profiles")){result.vpnProfiles=o.getJSONArray("vpn_profiles");int size=0;if(result.vpnProfiles.length()>128)throw new Exception("Слишком много VPN-профилей");for(int n=0;n<result.vpnProfiles.length();n++){Object item=result.vpnProfiles.get(n);if(!(item instanceof String))throw new Exception("Неверный VPN-профиль");size+=((String)item).length();}if(size>524288)throw new Exception("Слишком большая подписка");}
+        JSONArray proxies = o.optJSONArray("telegram_proxies");
+        if (proxies != null && proxies.length() <= 128) {
+            for (int index = 0; index < proxies.length(); index++) {
+                Object item = proxies.get(index);
+                if (!(item instanceof String)) continue;
+                try {
+                    String link = mobile.Mobile.normalizeTelegramProxy((String)item);
+                    if (!result.telegramProxies.contains(link)) result.telegramProxies.add(link);
+                } catch (Exception ignored) {}
+            }
+        }
         if("vokop.subscription.v3".equals(o.getString("schema"))&&(result.routing==null||!"blink.routing.v1".equals(result.routing.optString("schema"))||!"selected".equals(result.routing.optString("mode"))))throw new Exception("Нет правил маршрутизации");
         return result;
     }

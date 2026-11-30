@@ -65,7 +65,24 @@ public final class ProfilesActivity extends Activity {
         catch(Exception e){if(note!=null)note.setText("Не удалось прочитать защищённые профили");}
     }
     private boolean canEdit(){if(busy){note.setText("Дождитесь завершения импорта");return false;}if(StateStore.active()){note.setText("Сначала отключите текущий туннель для изменения профилей");return false;}return true;}
-    private void choose(int index){if(!canEdit())return;try{store.update(current->{JSONArray a=current.getJSONArray("vpnProfiles");if(index<0||index>=a.length())throw new Exception();current.put("vpnSelected",index).put("mode","profile");});StateStore.mode="profile";StateStore.notifyChanged(this);renderProfiles();note.setText("Профиль выбран. Вернитесь к соединению и подключите туннель.");}catch(Exception e){note.setText("Не удалось сохранить профиль");}}
+    private void choose(int index){
+        if (!canEdit()) return;
+        try {
+            JSONObject profile = store.load().getJSONArray("vpnProfiles").getJSONObject(index);
+            if ("telegram".equals(profile.optString("kind"))) {
+                String link = Mobile.normalizeTelegramProxy(profile.getString("source"));
+                NetworkActivity.showTelegramProxy(this, profile.optString("name"), link, () -> true);
+                return;
+            }
+            store.update(current -> {
+                JSONArray profiles = current.getJSONArray("vpnProfiles");
+                if (index < 0 || index >= profiles.length()) throw new Exception();
+                current.put("vpnSelected",index).put("mode","profile");
+            });
+            StateStore.mode="profile";StateStore.notifyChanged(this);renderProfiles();
+            note.setText("Профиль выбран. Вернитесь к соединению и подключите туннель.");
+        } catch(Exception e) {note.setText("Не удалось открыть профиль");}
+    }
     private void removeSelected(){if(!canEdit())return;new AlertDialog.Builder(this).setTitle("Удалить выбранный VPN-профиль?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->{try{store.update(current->{JSONArray old=current.optJSONArray("vpnProfiles"),next=new JSONArray();int selected=current.optInt("vpnSelected",0);if(old!=null)for(int i=0;i<old.length();i++)if(i!=selected)next.put(old.get(i));current.put("vpnProfiles",next).put("vpnSelected",0);});renderProfiles();StateStore.notifyChanged(this);}catch(Exception e){note.setText("Не удалось удалить профиль");}}).show();}
     private void paste(String initial){
         if(!canEdit())return;EditText input=new EditText(this);input.setMinLines(2);input.setMaxLines(DeviceLayout.isTV(this)?4:6);input.setTextSize(14);BlinkStyle.input(this,input);input.setVerticalScrollBarEnabled(true);input.setSaveEnabled(false);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_VARIATION_PASSWORD);input.setText(initial);
@@ -90,10 +107,21 @@ public final class ProfilesActivity extends Activity {
             int first=next.length();for(int i=0;i<added.length();i++){JSONObject p=added.getJSONObject(i);if(url!=null){p.put("subscriptionURL",url);if(metadata!=null)p.put("subscriptionMetadata",metadata);}next.put(p);}if(next.length()>1024)throw new Exception();
             int selected=first;boolean exact=false;if(url!=null)for(int i=0;i<next.length();i++)if(previous.equals(next.getJSONObject(i).optString("source"))){selected=i;exact=true;break;}
             if(url!=null&&!exact)for(int i=first;i<next.length();i++){JSONObject p=next.getJSONObject(i);if(name.equals(p.optString("name"))&&kind.equals(p.optString("kind"))){selected=i;break;}}
-            current.put("vpnProfiles",next).put("vpnSelected",selected).put("mode","profile");if(current.toString().getBytes(StandardCharsets.UTF_8).length>4194304||StateStore.active())throw new Exception();
+            current.put("vpnProfiles",next);
+            if ("telegram".equals(next.getJSONObject(selected).optString("kind"))) {
+                selected = -1;
+                for (int i=0; i<next.length(); i++) {
+                    if (!"telegram".equals(next.getJSONObject(i).optString("kind"))) {
+                        selected = i;
+                        break;
+                    }
+                }
+            }
+            if (selected >= 0) current.put("vpnSelected",selected).put("mode","profile");
+            if(current.toString().getBytes(StandardCharsets.UTF_8).length>4194304||StateStore.active())throw new Exception();
         });
         JSONArray rejected=imported.getJSONArray("rejected");DiagnosticJournal.record("subscription.result",new JSONObject().put("state",1).put("count",added.length()).put("inputErrors",rejected.length()));StringBuilder result=new StringBuilder("Добавлено: "+added.length()+". Отклонено: "+rejected.length()+". "+imported.optString("notice"));if(rejected.length()>0){result.append(" Позиции: ");for(int i=0;i<Math.min(16,rejected.length());i++){if(i>0)result.append(", ");result.append(rejected.getJSONObject(i).getInt("index"));}}
-        StateStore.mode="profile";main.post(()->{busy=false;if(isDestroyed())return;renderProfiles();note.setText(result.toString());StateStore.notifyChanged(this);});
+        StateStore.mode=store.load().optString("mode","vk");main.post(()->{busy=false;if(isDestroyed())return;renderProfiles();note.setText(result.toString());StateStore.notifyChanged(this);});
     }
     private static final class SafeImportException extends Exception{SafeImportException(String message){super(message);}}
     private void error(Exception error){DiagnosticJournal.record("subscription.result",DiagnosticJournal.fields("state",0));String reason=(error instanceof SafeImportException||error instanceof SubscriptionHTTP.Failure)?error.getMessage():null;String message="Импорт не выполнен. Проверьте протокол, параметры, размер и HTTPS-ссылку.";if(reason!=null&&reason.length()<=200&&!reason.contains("://")&&!reason.contains("\n"))message+="\n"+reason;String result=message;main.post(()->{busy=false;if(!isDestroyed())note.setText(result);});}

@@ -3,6 +3,8 @@ package com.remzone.blink.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.database.ContentObserver;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -41,6 +43,7 @@ public final class NetworkActivity extends Activity {
     private TextView maintenanceBanner;private long accountChecked;private JSONObject accountStatus;
     private TextView paymentStatus,paymentBalance,paymentDate;
     private TextView status,detail,profile,expiry,revision,traffic,diagnostic,notice;
+    private Button telegram;
     private Button connect,refresh,select,probe,importLink,forgetLink,captcha,transport;private RadioButton vk,direct,ordinary;private RadioGroup modeGroup;
     private final ContentObserver observer=new ContentObserver(main){@Override public void onChange(boolean self){render();}};
     @Override public void onCreate(Bundle state){
@@ -92,6 +95,7 @@ public final class NetworkActivity extends Activity {
         paymentDate=text("",13,BlinkStyle.MUTED);account.addView(paymentDate);
         button(account,"Маршрутизация",()->startActivity(new Intent(this,RoutingActivity.class)));
         button(account,"Все серверы и подписки",()->startActivity(new Intent(this,ProfilesActivity.class)));
+        telegram=button(account,"Telegram-прокси",this::showTelegramProxies);
         refresh=button(account,"Обновить подписку",()->{if("profile".equals(saved.optString("mode")))openProfiles();else refresh(null);});importLink=button(account,"Добавить / заменить ссылку",()->{if("profile".equals(saved.optString("mode")))openProfiles();else importDialog("");});forgetLink=button(account,"Забыть подписку",()->{if("profile".equals(saved.optString("mode")))openProfiles();else forget();});
         refresh.setVisibility(View.VISIBLE);account.removeView(refresh);account.addView(refresh,1);importLink.setVisibility(View.GONE);forgetLink.setVisibility(View.GONE);
         button(account,"Управление подпиской",()->{
@@ -109,6 +113,8 @@ public final class NetworkActivity extends Activity {
     private void loadSaved(){try{saved=store.load();subscription=null;if(saved.has("document"))try{subscription=Subscription.parse(saved.getString("document"),System.currentTimeMillis()/1000,0);}catch(Exception ex){notice.setText("Срок подписки истёк. Обновите её или замените ссылку.");}}catch(Exception ex){showError(ex);}render();}
     private void render(){
         if(status==null)return;
+        telegram.setVisibility(subscription != null && !subscription.telegramProxies.isEmpty()
+            && subscription.expiresAt > System.currentTimeMillis() / 1000 ? View.VISIBLE : View.GONE);
         maintenanceBanner.setVisibility(ServiceStatus.maintenance?View.VISIBLE:View.GONE);maintenanceBanner.setText("Технические работы · "+ServiceStatus.message);captcha.setVisibility("captcha_required".equals(StateStore.state)&&TunnelService.hasPendingCaptcha()?View.VISIBLE:View.GONE);boolean active=StateStore.active();status.setText("stopped".equals(StateStore.state)?"Всё готово к подключению":StateStore.label());orbit.state(ServiceStatus.maintenance&&!"profile".equals(saved.optString("mode"))?"maintenance":StateStore.state);detail.setText("stopped".equals(StateStore.state)?"Выбери сервер — остальное возьмёт на себя Blink.":StateStore.detail);connect.setText(active?"Отключить туннель":"Подключить туннель");connect.setEnabled(!busy||active);
         updating=true;boolean isDirect="direct".equals(saved.optString("mode","vk"));boolean isOrdinary="profile".equals(saved.optString("mode"));modeGroup.check(isOrdinary?ordinary.getId():isDirect?direct.getId():vk.getId());updating=false;vk.setEnabled(!active&&!busy);direct.setEnabled(!active&&!busy);ordinary.setEnabled(!active&&!busy);
         if(ServiceStatus.maintenance&&!isOrdinary){status.setText("Технические работы");detail.setText("Обновляем сервер. Соединение может быть нестабильно.");connect.setEnabled(active);}
@@ -126,6 +132,50 @@ public final class NetworkActivity extends Activity {
         if(isOrdinary){try{JSONObject metadata=ProfilesStore.selected(saved).optJSONObject("subscriptionMetadata");long until=metadata==null?0:metadata.optLong("expire",0);if(until>0){long remaining=Math.max(0,until-System.currentTimeMillis()/1000);int color=remaining<=259200?0xffff7185:BlinkStyle.ACCENT;paymentStatus.setText(metadata.optString("title","Подписка провайдера"));paymentStatus.setTextColor(color);paymentBalance.setText(remaining==0?"Срок закончился":remaining<86400?"Осталось менее суток":"Осталось "+remaining/86400+" дн.");paymentBalance.setTextColor(color);paymentDate.setText("До "+DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(until*1000))+" · по данным обновления подписки");paymentDate.setTextColor(color);expiry.setTextColor(color);expiry.setText("Действует до "+DateFormat.getDateInstance().format(new Date(until*1000)));}}catch(Exception ignored){}}
         traffic.setText(String.format(java.util.Locale.ROOT,"Отправлено %.1f КБ   ·   Получено %.1f КБ",StateStore.tx/1024.0,StateStore.rx/1024.0));diagnostic.setText(StateStore.probe+(StateStore.egress.isEmpty()?"":"\nВнешний IP: "+StateStore.egress+" · "+StateStore.rtt+" мс")+(StateStore.timings.isEmpty()?"":"\n"+StateStore.timings));
     }
+    private boolean canUseTelegramProxy(String link){
+        return subscription != null && subscription.telegramProxies.contains(link)
+            && subscription.expiresAt > System.currentTimeMillis() / 1000;
+    }
+
+    private void showTelegramProxies(){
+        if (subscription == null) return;
+        java.util.List<String> links = subscription.telegramProxies;
+        String[] labels = new String[links.size()];
+        for (int index = 0; index < labels.length; index++) {
+            android.net.Uri uri = android.net.Uri.parse(links.get(index));
+            labels[index] = uri.getQueryParameter("server") + " · " + uri.getQueryParameter("port");
+        }
+        new AlertDialog.Builder(this).setTitle("Telegram-прокси")
+            .setItems(labels, (dialog, index) -> {
+                String link = links.get(index);
+                if (!canUseTelegramProxy(link)) return;
+                showTelegramProxy(this, labels[index], link, () -> canUseTelegramProxy(link));
+            }).setNegativeButton("Закрыть", null).show();
+    }
+
+    static void showTelegramProxy(Activity owner, String title, String link, java.util.function.BooleanSupplier allowed){
+        new AlertDialog.Builder(owner).setTitle(title)
+                    .setPositiveButton("Открыть в Telegram", (action, item) -> {
+                        if (!allowed.getAsBoolean()) return;
+                        try {
+                            owner.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)));
+                        } catch (android.content.ActivityNotFoundException e) {
+                            Toast.makeText(owner,"Telegram не установлен",Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNeutralButton("Скопировать", (action, item) -> {
+                        if (!allowed.getAsBoolean()) return;
+                        ClipboardManager clipboard = owner.getSystemService(ClipboardManager.class);
+                        if (clipboard == null) return;
+                        ClipData data = ClipData.newPlainText("Telegram-прокси", link);
+                        android.os.PersistableBundle flags = new android.os.PersistableBundle();
+                        flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                        data.getDescription().setExtras(flags);
+                        clipboard.setPrimaryClip(data);
+                    })
+                    .setNegativeButton("Отмена", null).show();
+    }
+
     private void connectRequested(){
         if(ServiceStatus.maintenance&&!"profile".equals(saved.optString("mode"))&&!StateStore.active()){notice.setText("На сервере технические работы. Попробуйте позже.");return;}
         if(StateStore.active()){startService(new Intent(this,TunnelService.class).setAction(TunnelService.STOP));return;}

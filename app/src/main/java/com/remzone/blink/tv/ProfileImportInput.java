@@ -4,9 +4,13 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Unwrap only a complete import link; never decode proxy credentials or config text. */
 final class ProfileImportInput {
+    private static final Pattern CHAT_SUBSCRIPTION =
+        Pattern.compile("^\\[[0-9.:/ -]+\\] [^\\r\\n]+?: (https?\\\\?://[^\\r\\n]+)$");
     final String source;
     final String subscriptionURL;
     private ProfileImportInput(String source, String url) { this.source=source; this.subscriptionURL=url; }
@@ -21,7 +25,15 @@ final class ProfileImportInput {
     private static ProfileImportInput resolve(String value,int depth) throws Exception {
         if(depth>=4)throw new SubscriptionHTTP.Failure("Слишком много вложенных ссылок импорта.");
         if(value.getBytes(StandardCharsets.UTF_8).length>1048576)throw new SubscriptionHTTP.Failure("Конфигурация превышает 1 МБ.");
-        String text=value.trim();if(text.startsWith("\uFEFF"))text=text.substring(1).trim();
+        String text=value.replaceAll("^[\\s\\p{Z}\\uFEFF]+|[\\s\\p{Z}\\uFEFF]+$", "");
+        Matcher pasted = CHAT_SUBSCRIPTION.matcher(text);
+        if (pasted.matches()) text = pasted.group(1);
+        if (text.startsWith("https\\://") || text.startsWith("http\\://")) {
+            text = text.replaceFirst("\\\\:", ":");
+        }
+        if (text.startsWith("https://") || text.startsWith("http://")) {
+            text = text.replaceFirst("\\\\+$", "");
+        }
         if(text.isEmpty())throw new SubscriptionHTTP.Failure("Вставьте ссылку или конфигурацию.");
         if(!text.contains("\n")&&!text.contains("\r")){
             if(text.startsWith("<")&&text.endsWith(">"))text=text.substring(1,text.length()-1);
